@@ -55,6 +55,18 @@ let
     src = ./fixtures/app;
     name = "fixture-app";
     externalPaths."../shared-gem" = ./fixtures/shared-gem;
+    nativeBridge =
+      if pkgs.stdenv.hostPlatform.isLinux then
+        {
+          source = ./ruby-bridge/bridge.c;
+          header = ./ruby-bridge/bridge.h;
+          exports = [
+            "native_init"
+            "native_answer"
+          ];
+        }
+      else
+        null;
   };
 
   library = build {
@@ -1201,3 +1213,6 @@ in
         '';
   }
 )
+// lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+  fixture-native-bridge = import ./ruby-bridge { inherit pkgs app; };
+}
