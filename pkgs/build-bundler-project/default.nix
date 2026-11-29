@@ -116,6 +116,8 @@
   without ? [ ],
   # The test run of `tests`.
   checkCommand ? "bundle exec rake",
+  # Optional caller-authored C source, header and exported function names.
+  nativeBridge ? null,
   # Filters the project root before it is copied into the store, as the
   # `filter` of builtins.path. The default leaves out version control,
   # Bundler's local state and build outputs.
@@ -704,14 +706,42 @@ let
       indexRuby = indexRuby';
       name = "${name}-rubygems-repository";
     };
-  projections = projectionFor (readJson "${capturedGems}/roots.json");
+  nativeLibrary = import ./native-bridge.nix { inherit lib stdenv; } {
+    inherit app bundle;
+    ruby = ruby';
+    specification = nativeBridge;
+  };
+  nativeProjections = lib.optionalAttrs (nativeBridge != null) (
+    purifier.nativeProjections {
+      producer = nativeLibrary;
+      libraries.application = "lib/libapplication.so";
+      includeDirectories = [ "include" ];
+      inherit (stdenv.hostPlatform) system;
+      inherit runCommand python3;
+      targetMetadata.application = {
+        abi = "c";
+        inherit (nativeBridge) exports;
+        originalSDK = toString ruby';
+        bundle = toString bundle;
+        installedProject = "${app}/${projectDir}";
+      };
+    }
+  );
+  projections = projectionFor (readJson "${capturedGems}/roots.json") // nativeProjections;
   releaseProjections = projectionFor (map (gem: gem.name) lock.gems);
-  clashes = lib.filter (n: gems ? ${n}) [
-    "app"
-    "bundle"
-  ];
+  clashes =
+    lib.filter (n: gems ? ${n}) [
+      "app"
+      "bundle"
+    ]
+    ++ lib.optional (nativeBridge != null && gems ? native-library) "native-library";
 in
+assert
+  nativeBridge == null
+  || (stdenv.hostPlatform.isLinux && stdenv.buildPlatform == stdenv.hostPlatform)
+  || throw "bundler-purifier: nativeBridge requires a Linux Bundler project.";
 if (import ../../lib-overlays/default/native-lock-version.nix lockFile) == 4 then
+  assert nativeBridge == null || throw "bundler-purifier: nativeBridge requires a Bundler lockfile.";
   assert
     without == [ ]
     || throw "bundler-purifier: pre-lockfile profiles currently require the default context";
@@ -764,14 +794,22 @@ else
     || throw "bundler-purifier: a gemspec of the project builds a gem named ${lib.head clashes}, which clashes with packages.${lib.head clashes}.";
   {
     inherit projections;
-    packages = lib.mapAttrs (name: gem: gem // { projections = projectionFor [ name ]; }) gems // {
-      app = app // {
-        inherit projections;
+    packages =
+      lib.mapAttrs (name: gem: gem // { projections = projectionFor [ name ]; }) gems
+      // {
+        app = app // {
+          inherit projections;
+        };
+        bundle = bundle // {
+          inherit projections;
+        };
+      }
+      // lib.optionalAttrs (nativeBridge != null) {
+        native-library = nativeLibrary // {
+          inherit bundle;
+          projections = nativeProjections;
+        };
       };
-      bundle = bundle // {
-        inherit projections;
-      };
-    };
 
     tests = app.overrideAttrs (_: {
       name = "${name}-tests";

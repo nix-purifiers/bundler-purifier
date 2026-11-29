@@ -198,6 +198,34 @@ integration checks in `tests/default.nix` and CI. Support is recorded as exact
 tested points and operations; it does not establish an intervening version
 interval.
 
+### Use a bundled Ruby project from C, Python, or Java
+
+A native Linux build can supply a caller-authored C bridge to
+`buildBundlerProject`:
+
+```nix
+nativeBridge = {
+  source = ./embed/bridge.c;
+  header = ./embed/bridge.h;
+  exports = [ "native_init" "native_answer" ];
+};
+```
+
+The builder compiles the bridge against the selected Ruby SDK's headers and
+shared runtime, checks the exported names, and provides
+`packages.native-library`. The `projections.native`, `projections.python-ffi`,
+and `projections.java-ffi` catalogs identify the shared library, its include
+directory, and the project's installed Bundler launcher. Run the host process
+with `packages.bundle/bin/bundle exec` to use the original locked gems.
+
+The bridge owns Ruby initialization, entry point signatures, exception
+containment, and value ownership. The fixture initializes Ruby once in a
+dedicated process, serializes calls on the initializing native thread, and
+retains the runtime for the process lifetime. Use this only with a host that
+can accommodate the embedded runtime's process-wide state, including signal
+handlers. The registered check exercises an installed MessagePack extension and
+locked path gems through C, Python ctypes and CFFI, and Java FFM.
+
 ### Pre-lockfile Bundler SDKs
 
 Select these SDKs explicitly through their CLI variants on x86_64-linux:
